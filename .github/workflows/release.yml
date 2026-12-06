@@ -98,15 +98,17 @@ jobs:
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
-          notes="DisplayKeep ${version}
-
-让 Mac 保持唤醒（等效于 caffeinate -i -m -s），只驻留在菜单栏。
-
-第一次打开若提示「无法验证开发者」，请在 Finder 中右键应用 →「打开」，
-或到「系统设置 › 隐私与安全性」中点击「仍要打开」。"
+          {
+            echo "DisplayKeep ${version}"
+            echo ""
+            echo "让 Mac 保持唤醒（等效于 caffeinate -i -m -s），只驻留在菜单栏。"
+            echo ""
+            echo "第一次打开若提示「无法验证开发者」，请在 Finder 中右键应用 →「打开」，"
+            echo "或到「系统设置 › 隐私与安全性」中点击「仍要打开」。"
+          } > "$RUNNER_TEMP/release-notes.md"
           gh release create "$GITHUB_REF_NAME" \
             --title "DisplayKeep ${version}" \
-            --notes "$notes" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" \
             dist/DisplayKeep.dmg \
             dist/appcast.xml
 
