@@ -1,0 +1,111 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    # Builds arm64 only. macos-26-intel is used because the arm64 macos-latest
+    # pool has been unreliable for this account; the Intel runner cross-compiles.
+    runs-on: macos-26-intel
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Import signing certificate into a temporary keychain
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KC="$RUNNER_TEMP/dk-signing.keychain-db"
+          KC_PASS="$(uuidgen)"
+          echo "::add-mask::$KC_PASS"
+          printf '%s' "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/dk-signing.p12"
+          security create-keychain -p "$KC_PASS" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KC_PASS" "$KC"
+          security import "$RUNNER_TEMP/dk-signing.p12" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KC"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KC_PASS" "$KC" > /dev/null
+          rm -f "$RUNNER_TEMP/dk-signing.p12"
+          # codesign only finds an untrusted self-signed identity when its keychain is in
+          # the user search list; then it can be selected by hash.
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          HASH="$(security find-identity -p codesigning "$KC" | awk '/^ *1\)/ {print $2}')"
+          if ! printf '%s' "$HASH" | grep -Eq '^[0-9A-F]{40}$'; then
+            echo "No code-signing identity found in the imported certificate." >&2
+            exit 1
+          fi
+          echo "SIGNING_KEYCHAIN_PATH=$KC" >> "$GITHUB_ENV"
+          echo "CODESIGN_IDENTITY=$HASH" >> "$GITHUB_ENV"
+          echo "Signing identity (SHA-1): $HASH"
+
+      - name: Build arm64 app (signed with the fixed certificate)
+        run: ./scripts/build_app.sh
+
+      - name: Verify code signature
+        run: |
+          set -euo pipefail
+          APP=dist/DisplayKeep.app
+          codesign -dv --verbose=4 "$APP" 2>&1
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          DR="$(codesign -d -r- "$APP" 2>&1 | sed -n 's/^designated => //p')"
+          echo "Designated requirement: $DR"
+          EXPECTED="identifier \"com.displaykeep.app\" and certificate leaf = H\"$(printf '%s' "$CODESIGN_IDENTITY" | tr 'A-F' 'a-f')\""
+          if [ "$DR" != "$EXPECTED" ]; then
+            echo "Unexpected designated requirement." >&2
+            echo "Expected: $EXPECTED" >&2
+            exit 1
+          fi
+          lipo -info "$APP/Contents/MacOS/DisplayKeep" | grep -q arm64
+
+      - name: Create DMG
+        run: ./scripts/create_dmg.sh
+
+      - name: Sign update and write appcast
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: ./scripts/ci_sign_and_appcast.sh
+
+      - name: Smoke-test the built app
+        run: |
+          set -euo pipefail
+          ./dist/DisplayKeep.app/Contents/MacOS/DisplayKeep --version
+          # Headless assertion test: starts, pauses, resumes, stops. Runners are
+          # VMs without power management, so a failure is reported, not fatal.
+          ./dist/DisplayKeep.app/Contents/MacOS/DisplayKeep --self-test \
+            || echo "::warning::Power assertions are unavailable on this runner (VM)."
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          notes="DisplayKeep ${version}
+
+          让 Mac 保持唤醒（等效于 caffeinate -i -m -s），只驻留在菜单栏。
+
+          第一次打开若提示「无法验证开发者」，请在 Finder 中右键应用 →「打开」，
+          或到「系统设置 › 隐私与安全性」中点击「仍要打开」。"
+          gh release create "$GITHUB_REF_NAME" \
+            --title "DisplayKeep ${version}" \
+            --notes "$notes" \
+            dist/DisplayKeep.dmg \
+            dist/appcast.xml
+
+      - name: Remove signing keychain
+        if: always()
+        run: |
+          if [ -n "${SIGNING_KEYCHAIN_PATH:-}" ]; then
+            security delete-keychain "$SIGNING_KEYCHAIN_PATH" || true
+          fi
+          rm -f "$RUNNER_TEMP/dk-signing.p12"

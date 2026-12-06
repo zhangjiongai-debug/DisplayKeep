@@ -1,0 +1,11 @@
+.build/
+dist/
+*.dmg
+*.p12
+*.pem
+*.key
+.DS_Store
+.DS_Store?
+Icon
+.transcripts/
+.task_outputs/
