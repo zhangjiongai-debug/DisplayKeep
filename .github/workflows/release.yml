@@ -17,7 +17,7 @@ jobs:
       contents: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Import signing certificate into a temporary keychain
         env:
@@ -75,14 +75,22 @@ jobs:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: ./scripts/ci_sign_and_appcast.sh
 
-      - name: Smoke-test the built app
+      - name: Validate app metadata and appcast
         run: |
           set -euo pipefail
-          ./dist/DisplayKeep.app/Contents/MacOS/DisplayKeep --version
-          # Headless assertion test: starts, pauses, resumes, stops. Runners are
-          # VMs without power management, so a failure is reported, not fatal.
-          ./dist/DisplayKeep.app/Contents/MacOS/DisplayKeep --self-test \
-            || echo "::warning::Power assertions are unavailable on this runner (VM)."
+          APP=dist/DisplayKeep.app
+          PLIST="$APP/Contents/Info.plist"
+          test -x "$APP/Contents/MacOS/DisplayKeep"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PLIST")" = "com.displaykeep.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")" = "${GITHUB_REF_NAME#v}"
+          test -n "$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$PLIST")"
+          test -n "$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$PLIST")"
+          # The arm64 app cannot be executed on this Intel runner; runtime was
+          # verified locally on Apple silicon. Here we validate the package.
+          lipo -info "$APP/Contents/MacOS/DisplayKeep" | grep -q arm64
+          grep -Eq 'sparkle:edSignature="[^"]+"' dist/appcast.xml
+          grep -q "DisplayKeep.dmg" dist/appcast.xml
+          echo "Metadata and appcast OK"
 
       - name: Create GitHub Release
         env:
@@ -92,10 +100,10 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           notes="DisplayKeep ${version}
 
-          让 Mac 保持唤醒（等效于 caffeinate -i -m -s），只驻留在菜单栏。
+让 Mac 保持唤醒（等效于 caffeinate -i -m -s），只驻留在菜单栏。
 
-          第一次打开若提示「无法验证开发者」，请在 Finder 中右键应用 →「打开」，
-          或到「系统设置 › 隐私与安全性」中点击「仍要打开」。"
+第一次打开若提示「无法验证开发者」，请在 Finder 中右键应用 →「打开」，
+或到「系统设置 › 隐私与安全性」中点击「仍要打开」。"
           gh release create "$GITHUB_REF_NAME" \
             --title "DisplayKeep ${version}" \
             --notes "$notes" \
