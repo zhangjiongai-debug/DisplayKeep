@@ -45,11 +45,28 @@ enum BalanceSelfTest {
         check(display(parse(.deepseek, "not json")) == "ERR:返回内容无法解析", "deepseek bad body")
 
         // xAI Management API: total.val in USD cents, inverted ledger
-        check(display(parse(.xai, #"{"changes":[],"total":{"val":"-1000"}}"#)) == "$10.00", "xai -1000 -> $10.00")
-        check(display(parse(.xai, #"{"total":{"val":"-2433"}}"#)) == "$24.33", "xai -2433 -> $24.33")
-        check(display(parse(.xai, #"{"total":{"val":"0"}}"#)) == "$0.00", "xai zero")
-        check(display(parse(.xai, #"{"total":{"val":"500"}}"#)) == "-$5.00", "xai overspent shows negative")
-        check(display(parse(.xai, #"{"changes":[]}"#)) == "ERR:返回内容缺少 total.val", "xai missing total")
+        // xAI: real response shapes captured 2026-12-10 (team id replaced by a placeholder).
+        // prepaid/balance only lists top-ups (2 × $5); usage is in postpaid/invoice/preview.
+        let xaiBalance = #"{"changes":[{"teamId":"team-placeholder","changeOrigin":"PURCHASE","topupStatus":"SUCCEEDED","amount":{"val":"-500"},"createTime":"2026-12-03T08:59:22.345656Z","paymentProcessor":{"kind":"STRIPE"},"chargedExternalAmount":{"val":"-500"}},{"teamId":"team-placeholder","changeOrigin":"AUTO_PURCHASE","topupStatus":"SUCCEEDED","amount":{"val":"-500"},"createTime":"2026-12-03T09:05:51.424923Z","paymentProcessor":{"kind":"STRIPE"},"chargedExternalAmount":{"val":"-500"}}],"total":{"val":"-1000"}}"#
+        let xaiPreview = #"{"coreInvoice":{"lines":[{"clusterName":"us-east-1","description":"API grok-4.7","unitType":"Prompt text tokens","unitPrice":"20000","numUnits":"630914","amount":"126","product":"api"}],"amountBeforeVatLimited":{"val":"0"},"amountBeforeVatUnlimited":{"val":"0"},"amountBeforeVatLimitedAndUnlimited":{"val":"0"},"amountBeforeVat":"0","vatCost":"0","amountAfterVat":"0","autoCreditsIssued":"0","defaultCreditsIssued":"0","totalWithCorr":{"val":"582"},"prepaidCredits":{"val":"-1000"},"prepaidCreditsUsed":{"val":"-582"}},"effectiveSpendingLimit":"0","defaultCredits":"0","billingCycle":{"year":2026,"month":12}}"#
+        func xai(_ balance: String, _ preview: String) -> Result<BalanceResult, BalanceError> {
+            do { return .success(try BalanceAPI.parseXAI(balance: Data(balance.utf8), preview: Data(preview.utf8))) }
+            catch let e as BalanceError { return .failure(e) }
+            catch { return .failure(BalanceError(message: "unexpected")) }
+        }
+        let xr = xai(xaiBalance, xaiPreview)
+        check(display(xr) == "$4.18", "xai remaining = top-ups - month usage ($10.00 - $5.82)", display(xr))
+        if case .success(let v) = xr {
+            check(v.note == "剩余额度 · 充值总额 $10.00 · 本月已用 $5.82（2026年12月）", "xai tooltip breakdown", v.note ?? "nil")
+        } else { check(false, "xai tooltip breakdown") }
+        // Docs example: prepaidCredits -4500, prepaidCreditsUsed 0
+        check(display(xai(#"{"total":{"val":"-4500"}}"#, #"{"coreInvoice":{"prepaidCredits":{"val":"-4500"},"prepaidCreditsUsed":{"val":"0"}}}"#)) == "$45.00", "xai docs example, no usage")
+        // Falls back to prepaid/balance total when preview lacks prepaidCredits
+        check(display(xai(#"{"total":{"val":"-1000"}}"#, #"{"coreInvoice":{"prepaidCreditsUsed":{"val":"-250"}}}"#)) == "$7.50", "xai fallback to balance total")
+        check(display(xai(#"{}"#, #"{"coreInvoice":{}}"#)) == "ERR:返回内容缺少 prepaidCredits", "xai missing credits")
+        check(display(xai("not json", xaiPreview)) == "ERR:返回内容无法解析", "xai bad body")
+        // Used more than prepaid (shouldn't normally happen with prepaid-first billing)
+        check(display(xai(#"{"total":{"val":"-500"}}"#, #"{"coreInvoice":{"prepaidCredits":{"val":"-500"},"prepaidCreditsUsed":{"val":"-700"}}}"#)) == "-$2.00", "xai overspent shows negative")
 
         // MiniMax Admin API (platform.minimaxi.com/docs/api-reference/admin/account/balance)
         let mm = parse(.minimax, #"{"group_id":"1","available_amount":"152.35","cash_balance":"102.35","voucher_balance":"20.00","overdraft_limit":"30.00","owed_amount":"0.00","currency":"CNY","balance_as_of":1793548800}"#)
@@ -85,6 +102,9 @@ enum BalanceSelfTest {
         check(rDS?.value(forHTTPHeaderField: "Authorization") == "Bearer fake-key", "deepseek bearer header trimmed")
         let rX = req(.xai, ["managementKey": "fake", "teamID": "65c1e471-205f-4566-9c5a-07198bcdf4ce"])
         check(rX?.url?.absoluteString == "https://management-api.x.ai/v1/billing/teams/65c1e471-205f-4566-9c5a-07198bcdf4ce/prepaid/balance", "xai url")
+        let rXp = try? BalanceAPI.xaiPreviewRequest(credentials: ["managementKey": "fake", "teamID": "65c1e471-205f-4566-9c5a-07198bcdf4ce"])
+        check(rXp?.url?.absoluteString == "https://management-api.x.ai/v1/billing/teams/65c1e471-205f-4566-9c5a-07198bcdf4ce/postpaid/invoice/preview", "xai preview url")
+        check(rXp?.value(forHTTPHeaderField: "Authorization") == "Bearer fake", "xai preview bearer")
         check(req(.xai, ["managementKey": "fake", "teamID": "../x?y"]) == nil, "xai rejects odd team id")
         check(req(.xai, ["managementKey": "fake"]) == nil, "xai needs team id")
         check(req(.minimax, ["adminKey": "fake"])?.url?.absoluteString == "https://api.minimax.cn/v1/admin/balance", "minimax url")

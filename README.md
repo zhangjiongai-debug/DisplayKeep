@@ -29,7 +29,7 @@ DisplayKeep 只驻留在菜单栏（`LSUIElement`，无 Dock 图标），启动�
 
 | 厂商 | 接口 | 需要填写 | 币种 | 余额页面 |
 | --- | --- | --- | --- | --- |
-| xAI | 官方 Management API `GET management-api.x.ai/v1/billing/teams/{team}/prepaid/balance` | Management Key、Team ID | USD | console.x.ai |
+| xAI | 官方 Management API：`GET .../prepaid/balance`（充值总额）+ `GET .../postpaid/invoice/preview`（本月已用 `prepaidCreditsUsed`）；剩余 = 充值总额 − 本月已用 | Management Key、Team ID | USD | console.x.ai |
 | DeepSeek | 官方 `GET api.deepseek.com/user/balance` | API Key | 按返回（CNY/USD） | platform.deepseek.com/usage |
 | MiniMax | 官方 Admin API（Beta）`GET api.minimax.cn/v1/admin/balance` | Admin Key | CNY | platform.minimaxi.com/user-center/payment/balance |
 | Qwen（百炼） | 阿里云 BSS OpenAPI `QueryAccountBalance`（HMAC-SHA1 签名） | AccessKey ID / Secret，国内站或国际站 | 按返回 | usercenter2.aliyun.com/home |

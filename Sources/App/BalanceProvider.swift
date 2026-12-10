@@ -54,7 +54,7 @@ enum BalanceProvider: String, CaseIterable {
     var hint: String {
         switch self {
         case .xai:
-            return "官方 Management API：需要 Management Key（console.x.ai › Settings 创建，不是推理用的 API Key）和 Team ID。显示预付费余额（USD）。"
+            return "官方 Management API：需要 Management Key（console.x.ai › Settings 创建，不是推理用的 API Key）和 Team ID。显示剩余额度（USD）= 充值总额 − 本月从预付费额度扣除的用量，与 console.x.ai 的 Credits remaining 一致。"
         case .deepseek:
             return "官方接口 GET /user/balance，填普通 API Key 即可。"
         case .minimax:
@@ -184,6 +184,14 @@ enum BalanceAPI {
         }
     }
 
+    /// xAI invoice preview for the current billing period (usage paid from prepaid credits).
+    static func xaiPreviewRequest(credentials c: [String: String]) throws -> URLRequest {
+        var r = try request(for: .xai, credentials: c, options: .current)
+        let url = r.url!.absoluteString.replacingOccurrences(of: "/prepaid/balance", with: "/postpaid/invoice/preview")
+        r.url = URL(string: url)
+        return r
+    }
+
     // MARK: Alibaba Cloud RPC signature v1 (HMAC-SHA1)
 
     static func aliyunTimestamp(_ date: Date) -> String {
@@ -241,7 +249,7 @@ enum BalanceAPI {
 
         switch provider {
         case .deepseek: return try parseDeepSeek(root)
-        case .xai: return try parseXAI(root)
+        case .xai: throw BalanceError(message: "xAI 需要同时读取余额和用量")
         case .minimax: return try parseMiniMax(root)
         case .qwen: return try parseQwen(root)
         case .glm: return try parseGLM(root)
@@ -293,22 +301,50 @@ enum BalanceAPI {
         return BalanceResult(amounts: amounts, note: note)
     }
 
-    /// xAI reports `total.val` as USD cents on an inverted ledger: purchases are negative,
-    /// spend is positive, so remaining credit = -total.
-    private static func parseXAI(_ root: [String: Any]) throws -> BalanceResult {
-        guard let total = root["total"] as? [String: Any], let raw = text(total["val"]),
-              let cents = Decimal(string: raw, locale: Locale(identifier: "en_US_POSIX")) else {
-            throw BalanceError(message: "返回内容缺少 total.val")
+    /// xAI prepaid ledger: amounts are USD cents and inverted (a purchase is negative).
+    /// `GET prepaid/balance` → `total` is the sum of top-ups only; API usage is not recorded
+    /// there. The current month's usage paid from prepaid credits comes from
+    /// `GET postpaid/invoice/preview` → `coreInvoice.prepaidCreditsUsed` (also negative).
+    /// Remaining = -prepaidCredits + prepaidCreditsUsed (= $10.00 - $5.82), which is what console.x.ai shows
+    /// as "Credits remaining".
+    static func parseXAI(balance: Data, preview: Data) throws -> BalanceResult {
+        guard let b = (try? JSONSerialization.jsonObject(with: balance)) as? [String: Any],
+              let p = (try? JSONSerialization.jsonObject(with: preview)) as? [String: Any] else {
+            throw BalanceError(message: "返回内容无法解析")
         }
-        let dollars = -cents / 100
+        func cents(_ any: Any?) -> Decimal? {
+            guard let raw = text(any) else { return nil }
+            return Decimal(string: raw, locale: Locale(identifier: "en_US_POSIX"))
+        }
+        let balanceTotal = cents((b["total"] as? [String: Any])?["val"])
+        guard let core = p["coreInvoice"] as? [String: Any],
+              let prepaid = cents((core["prepaidCredits"] as? [String: Any])?["val"]) ?? balanceTotal else {
+            throw BalanceError(message: "返回内容缺少 prepaidCredits")
+        }
+        guard let used = cents((core["prepaidCreditsUsed"] as? [String: Any])?["val"]) else {
+            throw BalanceError(message: "返回内容缺少 prepaidCreditsUsed")
+        }
+
+        let purchasedUSD = -prepaid / 100
+        let usedUSD = -used / 100
+        let remainingUSD = (-prepaid + used) / 100
+
+        var note = "剩余额度 · 充值总额 $\(usd(purchasedUSD)) · 本月已用 $\(usd(usedUSD))"
+        if let cycle = p["billingCycle"] as? [String: Any], let y = cycle["year"], let m = cycle["month"] {
+            note += "（\(y)年\(m)月）"
+        }
+        return BalanceResult(amounts: [BalanceAmount(currency: "USD", value: usd(remainingUSD))], note: note)
+    }
+
+    private static func usd(_ d: Decimal) -> String {
         let f = NumberFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.numberStyle = .decimal
         f.minimumFractionDigits = 2
         f.maximumFractionDigits = 2
         f.usesGroupingSeparator = false
-        let value = f.string(from: dollars as NSDecimalNumber) ?? "\(dollars)"
-        return BalanceResult(amounts: [BalanceAmount(currency: "USD", value: value)], note: "预付费余额")
+        f.roundingMode = .halfUp
+        return f.string(from: d as NSDecimalNumber) ?? "\(d)"
     }
 
     private static func parseMiniMax(_ root: [String: Any]) throws -> BalanceResult {

@@ -85,6 +85,11 @@ final class BalanceService {
         // Keep the previous value on screen while refreshing; only show 查询中 the first time.
         if case .ok = state(provider) {} else { set(provider, .loading) }
 
+        if provider == .xai {
+            fetchXAI(balanceRequest: request, credentials: CredentialStore.credentials(provider))
+            return
+        }
+
         session.dataTask(with: request) { [weak self] data, response, error in
             let outcome: BalanceState
             if let error {
@@ -107,6 +112,61 @@ final class BalanceService {
                 self.set(provider, outcome)
             }
         }.resume()
+    }
+
+    /// xAI needs two calls: prepaid top-up total, then the current month's prepaid usage.
+    private func fetchXAI(balanceRequest: URLRequest, credentials: [String: String]) {
+        let previewRequest: URLRequest
+        do {
+            previewRequest = try BalanceAPI.xaiPreviewRequest(credentials: credentials)
+        } catch {
+            inFlight.remove(.xai)
+            set(.xai, .failed("请求构造失败"))
+            return
+        }
+        session.dataTask(with: balanceRequest) { [weak self] balanceData, balanceResponse, error in
+            guard let self else { return }
+            if let early = Self.check(response: balanceResponse, error: error) {
+                self.finish(.xai, early)
+                return
+            }
+            self.session.dataTask(with: previewRequest) { previewData, previewResponse, error2 in
+                let outcome: BalanceState
+                if let early = Self.check(response: previewResponse, error: error2) {
+                    outcome = early
+                } else {
+                    do {
+                        outcome = .ok(try BalanceAPI.parseXAI(balance: balanceData ?? Data(), preview: previewData ?? Data()))
+                    } catch let e as BalanceError {
+                        outcome = .failed(e.message)
+                    } catch {
+                        outcome = .failed("返回内容无法解析")
+                    }
+                }
+                self.finish(.xai, outcome)
+            }.resume()
+        }.resume()
+    }
+
+    /// Returns a failure state for transport / HTTP errors, nil when the response is usable.
+    private static func check(response: URLResponse?, error: Error?) -> BalanceState? {
+        if let error { return .failed(describe(networkError: error)) }
+        guard let http = response as? HTTPURLResponse else { return .failed("没有收到响应") }
+        if (200..<300).contains(http.statusCode) { return nil }
+        switch http.statusCode {
+        case 401: return .failed("密钥无效或已失效（401）")
+        case 403: return .failed("无权限（403）")
+        case 429: return .failed("请求太频繁（429）")
+        default: return .failed("HTTP \(http.statusCode)")
+        }
+    }
+
+    private func finish(_ provider: BalanceProvider, _ outcome: BalanceState) {
+        DispatchQueue.main.async {
+            self.inFlight.remove(provider)
+            self.fetchedAt[provider] = Date()
+            self.set(provider, outcome)
+        }
     }
 
     private func set(_ provider: BalanceProvider, _ state: BalanceState) {
