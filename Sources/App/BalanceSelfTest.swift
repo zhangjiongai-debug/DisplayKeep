@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 /// Offline checks for the balance parsers and request builders, using canned JSON
 /// taken from each vendor's documentation. Run with:
@@ -68,13 +69,15 @@ enum BalanceSelfTest {
         // Used more than prepaid (shouldn't normally happen with prepaid-first billing)
         check(display(xai(#"{"total":{"val":"-500"}}"#, #"{"coreInvoice":{"prepaidCredits":{"val":"-500"},"prepaidCreditsUsed":{"val":"-700"}}}"#)) == "-$2.00", "xai overspent shows negative")
 
-        // MiniMax Admin API (platform.minimaxi.com/docs/api-reference/admin/account/balance)
-        let mm = parse(.minimax, #"{"group_id":"1","available_amount":"152.35","cash_balance":"102.35","voucher_balance":"20.00","overdraft_limit":"30.00","owed_amount":"0.00","currency":"CNY","balance_as_of":1793548800}"#)
-        check(display(mm) == "¥152.35", "minimax available", display(mm))
-        if case .success(let v) = mm { check(v.note == "现金 102.35 · 代金券 20.00 · 授信 30.00", "minimax note", v.note ?? "nil") }
-        let mmOwed = parse(.minimax, #"{"available_amount":"-7.30","cash_balance":"0.00","voucher_balance":"2.00","overdraft_limit":"3.00","owed_amount":"12.30","currency":"CNY"}"#)
-        check(display(mmOwed) == "-¥7.30", "minimax owed negative", display(mmOwed))
-        check(display(parse(.minimax, #"{"error":{"code":"token_type_mismatch"}}"#, status: 403)) == "ERR:密钥类型不对，需要 Admin Key（403）", "minimax 403")
+        // MiniMax account/query_balance (user-verified example, model API key)
+        let mm = parse(.minimax, #"{"available_amount":"1.21","cash_balance":"1.21","voucher_balance":"0.00","credit_balance":"0.00","owed_amount":"0.00","balance_alert_switch":false,"balance_alert_threshold":"","base_resp":{"status_code":0,"status_msg":"success"}}"#)
+        check(display(mm) == "¥1.21", "minimax available_amount CNY", display(mm))
+        if case .success(let v) = mm { check(v.note == "现金 1.21 · 代金券 0.00 · 授信 0.00 · 欠费 0.00", "minimax tooltip breakdown", v.note ?? "nil") }
+        let mmFull = parse(.minimax, #"{"available_amount":"5.00","cash_balance":"3.00","voucher_balance":"1.00","credit_balance":"2.00","owed_amount":"1.00","base_resp":{"status_code":0,"status_msg":"success"}}"#)
+        if case .success(let v) = mmFull { check(v.note == "现金 3.00 · 代金券 1.00 · 授信 2.00 · 欠费 1.00", "minimax tooltip all parts", v.note ?? "nil") }
+        let mmErr = parse(.minimax, #"{"base_resp":{"status_code":1004,"status_msg":"login fail: Please carry the API secret key in the 'Authorization' field of the request header"}}"#)
+        check(display(mmErr).hasPrefix("ERR:login fail") && display(mmErr).hasSuffix("（1004）"), "minimax base_resp error", display(mmErr))
+        check(display(parse(.minimax, #"{"base_resp":{"status_code":1004,"status_msg":"invalid api key"}}"#)) == "ERR:invalid api key（1004）", "minimax invalid key")
 
         // Alibaba Cloud BSS QueryAccountBalance
         let qw = parse(.qwen, #"{"Code":"200","Data":{"AvailableAmount":"10000.00","AvailableCashAmount":"10000.00","CreditAmount":"0.00","Currency":"CNY","MybankCreditAmount":"0.00","QuotaLimit":"10000.00"},"Message":"success","RequestId":"X","Success":true}"#)
@@ -107,7 +110,12 @@ enum BalanceSelfTest {
         check(rXp?.value(forHTTPHeaderField: "Authorization") == "Bearer fake", "xai preview bearer")
         check(req(.xai, ["managementKey": "fake", "teamID": "../x?y"]) == nil, "xai rejects odd team id")
         check(req(.xai, ["managementKey": "fake"]) == nil, "xai needs team id")
-        check(req(.minimax, ["adminKey": "fake"])?.url?.absoluteString == "https://api.minimax.cn/v1/admin/balance", "minimax url")
+        let rMM = req(.minimax, ["apiKey": "fake"])
+        check(rMM?.url?.absoluteString == "https://api.minimaxi.com/account/query_balance", "minimax url")
+        check(rMM?.httpMethod == "GET", "minimax GET")
+        check(rMM?.value(forHTTPHeaderField: "Authorization") == "Bearer fake", "minimax bearer")
+        check(rMM?.value(forHTTPHeaderField: "Content-Type") == "application/json", "minimax content-type")
+        check(BalanceProvider.minimax.fields.map(\.label) == ["API Key"], "minimax field labelled API Key")
         check(req(.glm, ["apiKey": "fake"])?.url?.absoluteString == "https://www.bigmodel.cn/api/biz/account/query-customer-account-report", "glm url")
         check(req(.deepseek, [:]) == nil, "missing key throws")
 
@@ -142,6 +150,28 @@ enum BalanceSelfTest {
         check(CredentialStore.credentials(.deepseek)["apiKey"] == "fake-secret-2", "keychain updated value")
         CredentialStore.clear(.deepseek)
         check(CredentialStore.value(.deepseek, keyField) == nil, "keychain cleared")
+
+        // MiniMax: a key saved by 1.0.1/1.0.2 under "minimax.adminKey" is migrated to "minimax.apiKey"
+        func rawAdd(_ account: String, _ value: String) {
+            let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: CredentialStore.service,
+                                    kSecAttrAccount as String: account,
+                                    kSecValueData as String: Data(value.utf8)]
+            SecItemDelete(q as CFDictionary)
+            SecItemAdd(q as CFDictionary, nil)
+        }
+        func rawExists(_ account: String) -> Bool {
+            let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: CredentialStore.service,
+                                    kSecAttrAccount as String: account]
+            return SecItemCopyMatching(q as CFDictionary, nil) == errSecSuccess
+        }
+        let mmField = BalanceProvider.minimax.fields[0]
+        rawAdd("minimax.adminKey", "fake-minimax-legacy")
+        check(CredentialStore.value(.minimax, mmField) == "fake-minimax-legacy", "minimax legacy key migrated")
+        check(rawExists("minimax.apiKey") && !rawExists("minimax.adminKey"), "minimax legacy item moved")
+        CredentialStore.clear(.minimax)
+        check(CredentialStore.value(.minimax, mmField) == nil, "minimax cleared")
         CredentialStore.service = realService
 
         // Page URLs

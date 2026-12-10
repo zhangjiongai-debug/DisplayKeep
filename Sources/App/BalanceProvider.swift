@@ -40,7 +40,7 @@ enum BalanceProvider: String, CaseIterable {
         case .deepseek:
             return [CredentialField(key: "apiKey", label: "API Key", secret: true)]
         case .minimax:
-            return [CredentialField(key: "adminKey", label: "Admin Key", secret: true)]
+            return [CredentialField(key: "apiKey", label: "API Key", secret: true)]
         case .qwen:
             return [
                 CredentialField(key: "accessKeyId", label: "AccessKey ID", secret: true),
@@ -58,7 +58,7 @@ enum BalanceProvider: String, CaseIterable {
         case .deepseek:
             return "官方接口 GET /user/balance，填普通 API Key 即可。"
         case .minimax:
-            return "官方 Admin API（Beta，需联系 MiniMax 开通）：填 Admin Key，不是推理用的 API Key。显示按量付费余额，不含 M Plan 套餐额度。"
+            return "接口 GET api.minimaxi.com/account/query_balance，填普通的模型 API Key 即可。显示可用余额（CNY），不含 M Plan 套餐额度。"
         case .qwen:
             return "官方 BSS OpenAPI QueryAccountBalance：填阿里云 AccessKey（建议用只挂 AliyunBSSReadOnlyAccess 的 RAM 用户）。显示的是阿里云账号余额，百炼与之共用。"
         case .glm:
@@ -167,7 +167,9 @@ enum BalanceAPI {
             r.timeoutInterval = 15
             return r
         case .minimax:
-            return try bearer("https://api.minimax.cn/v1/admin/balance", key: "adminKey")
+            var r = try bearer("https://api.minimaxi.com/account/query_balance", key: "apiKey")
+            r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            return r
         case .glm:
             return try bearer("https://www.bigmodel.cn/api/biz/account/query-customer-account-report", key: "apiKey")
         case .qwen:
@@ -260,7 +262,7 @@ enum BalanceAPI {
         switch status {
         case 401: return "密钥无效或已失效（401）"
         case 403:
-            return provider == .minimax ? "密钥类型不对，需要 Admin Key（403）" : "无权限（403）"
+            return "无权限（403）"
         case 429: return "请求太频繁（429）"
         default: break
         }
@@ -347,21 +349,28 @@ enum BalanceAPI {
         return f.string(from: d as NSDecimalNumber) ?? "\(d)"
     }
 
+    /// MiniMax (mainland): GET https://api.minimaxi.com/account/query_balance with the normal
+    /// model API key. Amounts are decimal strings in CNY; `base_resp.status_code` 0 = success
+    /// (e.g. 1004 = invalid key), and errors can come back with HTTP 200.
     private static func parseMiniMax(_ root: [String: Any]) throws -> BalanceResult {
+        if let base = root["base_resp"] as? [String: Any], let code = base["status_code"] as? Int, code != 0 {
+            let msg = (base["status_msg"] as? String) ?? "查询失败"
+            throw BalanceError(message: "\(String(msg.prefix(80)))（\(code)）")
+        }
         guard let available = text(root["available_amount"]) else {
             throw BalanceError(message: "返回内容缺少 available_amount")
         }
-        let currency = (root["currency"] as? String) ?? "CNY"
         var parts: [String] = []
         if let v = text(root["cash_balance"]) { parts.append("现金 \(v)") }
         if let v = text(root["voucher_balance"]) { parts.append("代金券 \(v)") }
-        if let v = text(root["overdraft_limit"]), v != "0.00" { parts.append("授信 \(v)") }
-        if let v = text(root["owed_amount"]), v != "0.00" { parts.append("欠费 \(v)") }
+        if let v = text(root["credit_balance"]) { parts.append("授信 \(v)") }
+        if let v = text(root["owed_amount"]) { parts.append("欠费 \(v)") }
         return BalanceResult(
-            amounts: [BalanceAmount(currency: currency, value: available)],
+            amounts: [BalanceAmount(currency: (root["currency"] as? String) ?? "CNY", value: available)],
             note: parts.isEmpty ? nil : parts.joined(separator: " · ")
         )
     }
+
 
     private static func parseQwen(_ root: [String: Any]) throws -> BalanceResult {
         if (root["Success"] as? Bool) == false || (root["Code"] as? String).map({ $0 != "200" }) == true {
