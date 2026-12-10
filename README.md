@@ -18,28 +18,9 @@ DisplayKeep 只驻留在菜单栏（`LSUIElement`，无 Dock 图标），启动�
 
 - 菜单栏图标实时显示状态：⚡ 保持唤醒 / ⏸ 已暂停
 - 一键暂停 / 恢复
-- 菜单「模型余额」：鼠标指向后展开 xAI / DeepSeek / MiniMax / Qwen / GLM 各家余额，点击某一行用 Chrome 打开对应的余额页面（未装 Chrome 则用默认浏览器）
 - 开机自动运行（`SMAppService`，可在系统设置 › 通用 › 登录项 中管理）
 - 内置 Sparkle 2 自动更新（EdDSA 签名校验，走 GitHub Releases）
 - 原生 arm64，无第三方运行时依赖
-
-## 模型余额
-
-菜单栏图标 › 模型余额 › 余额查询设置…，填入各家密钥（保存在 macOS 钥匙串，非敏感的 Team ID 存在偏好设置里）。打开菜单时自动刷新，60 秒内不重复请求。
-
-| 厂商 | 接口 | 需要填写 | 币种 | 余额页面 |
-| --- | --- | --- | --- | --- |
-| xAI | 官方 Management API：`GET .../prepaid/balance`（充值总额）+ `GET .../postpaid/invoice/preview`（本月已用 `prepaidCreditsUsed`）；剩余 = 充值总额 − 本月已用 | Management Key、Team ID | USD | console.x.ai |
-| DeepSeek | 官方 `GET api.deepseek.com/user/balance` | API Key | 按返回（CNY/USD） | platform.deepseek.com/usage |
-| MiniMax | `GET api.minimaxi.com/account/query_balance`（普通模型 API Key） | API Key | CNY | platform.minimaxi.com/user-center/payment/balance |
-| Qwen（百炼） | 阿里云 BSS OpenAPI `QueryAccountBalance`（HMAC-SHA1 签名） | AccessKey ID / Secret，国内站或国际站 | 按返回 | usercenter2.aliyun.com/home |
-| GLM（智谱） | 无官方接口；可选启用控制台的非官方接口 `query-customer-account-report` | API Key（并勾选启用） | CNY | bigmodel.cn/finance-center/finance/overview |
-
-测试（离线，不需要密钥，不访问网络）：
-
-```bash
-./scripts/test.sh     # 构建后运行 DisplayKeep --balance-test
-```
 
 ## 安装
 

@@ -5,10 +5,6 @@ if CommandLine.arguments.contains("--self-test") {
     SelfTest.run()
 }
 
-if CommandLine.arguments.contains("--balance-test") {
-    BalanceSelfTest.run()
-}
-
 if CommandLine.arguments.contains("--version") {
     let info = Bundle.main.infoDictionary
     let shortVersion = info?["CFBundleShortVersionString"] as? String ?? "1.0.0"

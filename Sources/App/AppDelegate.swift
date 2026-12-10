@@ -14,16 +14,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusEntry: NSMenuItem!
     private var toggleItem: NSMenuItem!
     private var launchAtLoginItem: NSMenuItem!
-    private var balanceRows: [BalanceProvider: NSMenuItem] = [:]
-    private var balanceSettings: BalanceSettingsWindowController?
 
     // MARK: - Lifecycle
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        installEditMenu()
         setUpStatusItem()
-        BalanceService.shared.onChange = { [weak self] in self?.refreshBalanceMenu() }
         _ = updater // Start Sparkle's automatic update checks.
         keepAwake.start()
         refreshUI()
@@ -62,12 +58,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(.separator())
 
-        let balanceItem = NSMenuItem(title: "模型余额", action: nil, keyEquivalent: "")
-        balanceItem.submenu = makeBalanceSubmenu()
-        menu.addItem(balanceItem)
-
-        menu.addItem(.separator())
-
         let checkForUpdatesItem = NSMenuItem(
             title: "检查更新…",
             action: #selector(checkForUpdates(_:)),
@@ -90,88 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuWillOpen(_ menu: NSMenu) {
-        guard menu === statusItem.menu else { return }
         refreshUI()
-        BalanceService.shared.refresh(force: false)
-        refreshBalanceMenu()
-    }
-
-    // MARK: - 模型余额
-
-    private func makeBalanceSubmenu() -> NSMenu {
-        let submenu = NSMenu()
-        submenu.autoenablesItems = false
-        for provider in BalanceProvider.allCases {
-            let row = NSMenuItem(title: provider.displayName, action: #selector(openBalancePage(_:)), keyEquivalent: "")
-            row.target = self
-            row.representedObject = provider.rawValue
-            submenu.addItem(row)
-            balanceRows[provider] = row
-        }
-        submenu.addItem(.separator())
-
-        let refresh = NSMenuItem(title: "立即刷新", action: #selector(refreshBalances(_:)), keyEquivalent: "")
-        refresh.target = self
-        submenu.addItem(refresh)
-
-        let settings = NSMenuItem(title: "余额查询设置…", action: #selector(showBalanceSettings(_:)), keyEquivalent: "")
-        settings.target = self
-        submenu.addItem(settings)
-        return submenu
-    }
-
-    private func refreshBalanceMenu() {
-        for provider in BalanceProvider.allCases {
-            guard let row = balanceRows[provider] else { continue }
-            let name = provider.displayName
-            let tip: String
-            switch BalanceService.shared.state(provider) {
-            case .notConfigured:
-                row.title = "\(name)：未配置"
-                tip = "未配置，点击打开余额页面；可在「余额查询设置…」里填写密钥"
-            case .unsupported:
-                row.title = "\(name)：不支持查询"
-                tip = "官方没有公开的余额接口，点击打开余额页面；也可在设置里启用非官方查询"
-            case .loading:
-                row.title = "\(name)：查询中…"
-                tip = "点击打开余额页面"
-            case .ok(let result):
-                row.title = "\(name)：\(result.display)"
-                tip = (result.note.map { $0 + "。" } ?? "") + "点击打开余额页面"
-            case .failed(let message):
-                row.title = "\(name)：查询失败"
-                tip = "\(message)。点击打开余额页面"
-            }
-            row.toolTip = tip
-        }
-    }
-
-    @objc private func openBalancePage(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let provider = BalanceProvider(rawValue: raw) else { return }
-        BrowserOpener.openInChrome(provider.pageURL())
-    }
-
-    @objc private func refreshBalances(_ sender: Any?) {
-        BalanceService.shared.refresh(force: true)
-    }
-
-    @objc private func showBalanceSettings(_ sender: Any?) {
-        if balanceSettings == nil { balanceSettings = BalanceSettingsWindowController() }
-        balanceSettings?.show()
-    }
-
-    /// An accessory app has no main menu, so Cmd+C / Cmd+V would not reach text fields.
-    private func installEditMenu() {
-        let mainMenu = NSMenu()
-        let editItem = NSMenuItem(title: "编辑", action: nil, keyEquivalent: "")
-        let edit = NSMenu(title: "编辑")
-        edit.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        editItem.submenu = edit
-        mainMenu.addItem(editItem)
-        NSApp.mainMenu = mainMenu
     }
 
     private func refreshUI() {
