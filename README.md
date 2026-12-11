@@ -18,9 +18,20 @@ DisplayKeep 只驻留在菜单栏（`LSUIElement`，无 Dock 图标），启动�
 
 - 菜单栏图标实时显示状态：⚡ 保持唤醒 / ⏸ 已暂停
 - 一键暂停 / 恢复
+- **合盖保持唤醒**（可选）：合盖且无外接屏时也不睡眠。通过系统设置 `pmset disablesleep` 实现（普通电源断言挡不住合盖睡眠）。**仅在接电源时生效**，拔掉电源会自动取消；接回电源后若开关仍开着会自动恢复。首次开启需输入一次管理员密码，安装一个 LaunchDaemon 辅助程序。
 - 开机自动运行（`SMAppService`，可在系统设置 › 通用 › 登录项 中管理）
 - 内置 Sparkle 2 自动更新（EdDSA 签名校验，走 GitHub Releases）
 - 原生 arm64，无第三方运行时依赖
+
+### 合盖保持唤醒的安全机制
+
+`disablesleep` 会跨重启残留，因此辅助程序会：
+
+1. **开机 / 辅助程序启动时**强制 `pmset -a disablesleep 0`
+2. **关闭开关、暂停保持唤醒、退出 DisplayKeep**时恢复为 0
+3. **心跳超时（约 45 秒无响应）**时自动恢复为 0（覆盖崩溃、强杀）
+
+请勿在合盖装进包里且该功能开启时长时间离开（接电源时机会发热）。拔掉电源会自动取消。
 
 ## 安装
 
@@ -33,7 +44,7 @@ DisplayKeep 只驻留在菜单栏（`LSUIElement`，无 Dock 图标），启动�
 只需要 Command Line Tools（无需 Xcode 工程）：
 
 ```bash
-./scripts/build_app.sh     # -> dist/DisplayKeep.app
+./scripts/build_app.sh     # -> dist/DisplayKeep.app（含辅助程序）
 ./scripts/create_dmg.sh    # -> dist/DisplayKeep.dmg
 ```
 
@@ -80,6 +91,7 @@ https://github.com/zhangjiongai-debug/DisplayKeep/releases/latest/download/appca
 
 ```
 Sources/App/            应用源码（AppKit + IOKit + ServiceManagement + Sparkle）
+Sources/Helper/         合盖防睡眠特权辅助程序（LaunchDaemon）
 Resources/Info.plist    版本、更新源、公钥
 Resources/AppIcon.icns  由脚本生成的图标
 scripts/                构建、签名、DMG、发布、CI appcast

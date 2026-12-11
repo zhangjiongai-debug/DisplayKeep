@@ -4,6 +4,7 @@ import Sparkle
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let keepAwake = KeepAwakeController()
+    private let clamshell = ClamshellKeepAwakeController()
     private let updater = SPUStandardUpdaterController(
         startingUpdater: true,
         updaterDelegate: nil,
@@ -13,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var statusEntry: NSMenuItem!
     private var toggleItem: NSMenuItem!
+    private var clamshellItem: NSMenuItem!
     private var launchAtLoginItem: NSMenuItem!
 
     // MARK: - Lifecycle
@@ -22,10 +24,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setUpStatusItem()
         _ = updater // Start Sparkle's automatic update checks.
         keepAwake.start()
+        clamshell.attach(keepAwakeActive: { [weak self] in
+            self?.keepAwake.isActive ?? false
+        })
         refreshUI()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        clamshell.forceDisableEffect()
         keepAwake.stop()
     }
 
@@ -51,6 +57,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         toggleItem = NSMenuItem(title: "", action: #selector(toggleKeepAwake(_:)), keyEquivalent: "")
         toggleItem.target = self
         menu.addItem(toggleItem)
+
+        clamshellItem = NSMenuItem(title: "合盖保持唤醒", action: #selector(toggleClamshell(_:)), keyEquivalent: "")
+        clamshellItem.target = self
+        menu.addItem(clamshellItem)
 
         launchAtLoginItem = NSMenuItem(title: "开机自动运行", action: #selector(toggleLaunchAtLogin(_:)), keyEquivalent: "")
         launchAtLoginItem.target = self
@@ -91,6 +101,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusEntry.image = dot
         toggleItem.title = active ? "暂停保持唤醒" : "恢复保持唤醒"
 
+        clamshellItem.title = clamshell.menuTitle
+        clamshellItem.state = clamshell.menuState
+
         let loginState = LaunchAtLogin.state
         launchAtLoginItem.state = loginState == .enabled ? .on : .off
         launchAtLoginItem.title = loginState == .requiresApproval ? "开机自动运行（需在系统设置中允许）" : "开机自动运行"
@@ -118,12 +131,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleKeepAwake(_ sender: Any?) {
         if keepAwake.isActive {
             keepAwake.stop()
+            clamshell.keepAwakeActivityChanged()
         } else if !keepAwake.start() {
             presentError(
                 title: "无法保持 Mac 唤醒",
                 message: "系统拒绝了防睡眠断言。请确认应用安装在「应用程序」文件夹中，然后重试。"
             )
+        } else {
+            clamshell.keepAwakeActivityChanged()
         }
+        refreshUI()
+    }
+
+    @objc private func toggleClamshell(_ sender: Any?) {
+        clamshell.toggleDesired()
         refreshUI()
     }
 
@@ -178,7 +199,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let build = info?["CFBundleVersion"] as? String ?? "1"
 
         let credits = NSMutableAttributedString(
-            string: "让 Mac 保持唤醒（等效于 caffeinate -i -m -s）。\n",
+            string: "让 Mac 保持唤醒（等效于 caffeinate -i -m -s）。\n可选「合盖保持唤醒」（仅接电源时；需一次管理员授权）。\n",
             attributes: [
                 .font: NSFont.systemFont(ofSize: 11),
                 .foregroundColor: NSColor.secondaryLabelColor,
@@ -203,6 +224,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func quit(_ sender: Any?) {
+        clamshell.forceDisableEffect()
         keepAwake.stop()
         NSApp.terminate(sender)
     }
