@@ -43,14 +43,16 @@ final class ClamshellKeepAwakeController {
     var menuState: NSControl.StateValue { isDesired ? .on : .off }
 
     var menuTitle: String {
+        // Authorization state is independent of the checkbox.
+        if !DaemonClient.isUsable() {
+            return serviceInstalled
+                ? "合盖保持唤醒（需重新授权，点击授权）"
+                : "合盖保持唤醒（未授权，点击授权）"
+        }
         switch displayState {
-        case .off, .on: return "合盖保持唤醒"
         case .suspendedOnBattery: return "合盖保持唤醒（已暂停：使用电池）"
         case .suspendedKeepAwakePaused: return "合盖保持唤醒（已暂停：保持唤醒已关）"
-        case .serviceMissing:
-            return serviceInstalled
-                ? "合盖保持唤醒（点击重新安装后台服务）"
-                : "合盖保持唤醒（点击安装后台服务）"
+        default: return "合盖保持唤醒"
         }
     }
 
@@ -58,20 +60,33 @@ final class ClamshellKeepAwakeController {
 
     /// Clicking the menu item.
     ///
-    /// If the preference is already on but the background service is missing or
-    /// incompatible (and the feature is not merely paused by battery / paused
-    /// keep-awake), the click starts the install flow and keeps the preference on.
-    /// Otherwise it behaves as a plain toggle.
+    /// While the background service is not authorized (missing / incompatible),
+    /// a click only (re)tries authorization and leaves the checkbox unchanged.
+    /// Once authorized, the click toggles the preference as usual.
     func menuItemClicked() {
-        if isDesired {
-            let paused = !keepAwakeActiveProvider() || !PowerSource.isOnAC()
-            if !paused && !DaemonClient.isUsable() {
-                reconcile(installIfNeeded: true)
-                return
-            }
+        if !DaemonClient.isUsable() {
+            requestAuthorization()
+            return
         }
         isDesired.toggle()
         reconcile(installIfNeeded: isDesired)
+    }
+
+    /// Called once per launch, shortly after start-up (also after a Sparkle
+    /// relaunch or launch at login). Asks for authorization automatically if the
+    /// service is missing or incompatible, regardless of the checkbox.
+    /// If the user cancels, nothing prompts again until the next launch.
+    func promptAuthorizationOnLaunchIfNeeded() {
+        guard !DaemonClient.isUsable() else { return }
+        requestAuthorization()
+    }
+
+    /// Runs the install flow. Installing does not enable anything by itself;
+    /// the effect is applied afterwards only when allowed (preference on, AC, keep-awake on).
+    private func requestAuthorization() {
+        if ServiceInstaller.installInteractive(reinstall: serviceInstalled) {
+            reconcile(installIfNeeded: false)
+        }
     }
 
     func keepAwakeActivityChanged() { reconcile(installIfNeeded: false) }

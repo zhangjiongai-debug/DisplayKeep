@@ -30,6 +30,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.keepAwake.isActive ?? false
         })
         refreshUI()
+        // Give the menu bar a moment, then ask for authorization if needed.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            self?.clamshell.promptAuthorizationOnLaunchIfNeeded()
+            self?.refreshUI()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

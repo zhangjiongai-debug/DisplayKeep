@@ -13,13 +13,10 @@ enum ServiceInstaller {
     static func installInteractive(reinstall: Bool) -> Bool {
         let explain = NSAlert()
         explain.alertStyle = .informational
-        explain.messageText = reinstall ? "需要更新 DisplayKeep 后台服务" : "需要安装 DisplayKeep 后台服务"
+        explain.messageText = reinstall ? "需要重新授权「合盖保持唤醒」" : "需要授权「合盖保持唤醒」"
         explain.informativeText = """
-「合盖保持唤醒」会把 DisplayKeep 自身复制一份到「/Library/Application Support/DisplayKeep」，作为后台服务（LaunchDaemon）以管理员权限运行。
-
-它只用于开关「合盖时禁止睡眠」这一项系统设置，并且只在接电源时生效：拔掉电源、关闭开关、暂停保持唤醒、退出 DisplayKeep 或 DisplayKeep 无响应时，都会自动恢复正常睡眠；每次开机也会先恢复正常睡眠。
-
-接下来系统会要求输入一次管理员密码。之后可在菜单中「卸载后台服务」。
+DisplayKeep 会把自身安装为后台服务，仅用于在接电源时允许合盖不睡眠。
+接下来请输入一次管理员密码。
 """
         explain.addButton(withTitle: "继续")
         explain.addButton(withTitle: "取消")
