@@ -13,7 +13,6 @@ BUILD="$ROOT/.build/app"
 DIST="$ROOT/dist"
 APP_NAME="DisplayKeep"
 APP="$DIST/$APP_NAME.app"
-HELPER_NAME="com.displaykeep.app.helper"
 
 # Sparkle 2 is fetched into .build/ (gitignored) and embedded in the app.
 . "$ROOT/scripts/sparkle.sh"
@@ -27,12 +26,12 @@ fi
 rm -rf "$BUILD"
 mkdir -p "$BUILD/module-cache" "$DIST"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Library/LaunchServices"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
-# Main app sources only (Helper has its own main).
+# One executable: menu-bar app, and `--daemon` root service mode.
 SOURCES=$(find "$ROOT/Sources/App" -name '*.swift' | sort)
 
-echo "Building arm64 app…"
+echo "Building arm64…"
 TMPDIR="$BUILD" swiftc \
     -swift-version 5 -O -whole-module-optimization \
     -module-name "$APP_NAME" \
@@ -45,18 +44,6 @@ TMPDIR="$BUILD" swiftc \
     $SOURCES -o "$APP/Contents/MacOS/$APP_NAME"
 
 chmod +x "$APP/Contents/MacOS/$APP_NAME"
-
-echo "Building arm64 privileged helper…"
-TMPDIR="$BUILD" swiftc \
-    -swift-version 5 -O -whole-module-optimization \
-    -module-name DisplayKeepHelper \
-    -module-cache-path "$BUILD/module-cache" \
-    -target arm64-apple-macos13.0 \
-    -framework Foundation \
-    "$ROOT/Sources/Helper/main.swift" \
-    -o "$APP/Contents/Library/LaunchServices/$HELPER_NAME"
-
-chmod +x "$APP/Contents/Library/LaunchServices/$HELPER_NAME"
 
 cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
 cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
@@ -72,5 +59,4 @@ cp -a "$SPARKLE_ROOT/Sparkle.framework" "$APP/Contents/Frameworks/"
 
 echo "Built: $APP"
 file "$APP/Contents/MacOS/$APP_NAME"
-file "$APP/Contents/Library/LaunchServices/$HELPER_NAME"
 du -sh "$APP"

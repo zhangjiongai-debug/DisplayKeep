@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusEntry: NSMenuItem!
     private var toggleItem: NSMenuItem!
     private var clamshellItem: NSMenuItem!
+    private var uninstallServiceItem: NSMenuItem!
     private var launchAtLoginItem: NSMenuItem!
 
     // MARK: - Lifecycle
@@ -62,6 +63,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         clamshellItem.target = self
         menu.addItem(clamshellItem)
 
+        uninstallServiceItem = NSMenuItem(title: "卸载后台服务…", action: #selector(uninstallService(_:)), keyEquivalent: "")
+        uninstallServiceItem.target = self
+        menu.addItem(uninstallServiceItem)
+
         launchAtLoginItem = NSMenuItem(title: "开机自动运行", action: #selector(toggleLaunchAtLogin(_:)), keyEquivalent: "")
         launchAtLoginItem.target = self
         menu.addItem(launchAtLoginItem)
@@ -103,6 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         clamshellItem.title = clamshell.menuTitle
         clamshellItem.state = clamshell.menuState
+        uninstallServiceItem.isHidden = !clamshell.serviceInstalled
 
         let loginState = LaunchAtLogin.state
         launchAtLoginItem.state = loginState == .enabled ? .on : .off
@@ -145,6 +151,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleClamshell(_ sender: Any?) {
         clamshell.toggleDesired()
+        refreshUI()
+    }
+
+    @objc private func uninstallService(_ sender: Any?) {
+        clamshell.uninstallService()
         refreshUI()
     }
 
@@ -199,7 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let build = info?["CFBundleVersion"] as? String ?? "1"
 
         let credits = NSMutableAttributedString(
-            string: "让 Mac 保持唤醒（等效于 caffeinate -i -m -s）。\n可选「合盖保持唤醒」（仅接电源时；需一次管理员授权）。\n",
+            string: "让 Mac 保持唤醒（等效于 caffeinate -i -m -s）。\n可选「合盖保持唤醒」（仅接电源时；首次需一次管理员授权安装后台服务）。\n",
             attributes: [
                 .font: NSFont.systemFont(ofSize: 11),
                 .foregroundColor: NSColor.secondaryLabelColor,

@@ -20,12 +20,6 @@ xattr -cr "$APP" 2>/dev/null || true
 
 sign() { codesign --force --sign "$IDENT" --timestamp=none "$@"; }
 
-# Privileged helper embedded for optional「合盖保持唤醒」.
-HELPER="$APP/Contents/Library/LaunchServices/com.displaykeep.app.helper"
-if [ -f "$HELPER" ]; then
-    sign "$HELPER"
-fi
-
 # Sparkle's nested code first (XPC services, Autoupdate, Updater.app), then the framework.
 if [ -d "$SPARKLE" ]; then
     B="$SPARKLE/Versions/B"

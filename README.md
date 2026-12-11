@@ -18,20 +18,28 @@ DisplayKeep 只驻留在菜单栏（`LSUIElement`，无 Dock 图标），启动�
 
 - 菜单栏图标实时显示状态：⚡ 保持唤醒 / ⏸ 已暂停
 - 一键暂停 / 恢复
-- **合盖保持唤醒**（可选）：合盖且无外接屏时也不睡眠。通过系统设置 `pmset disablesleep` 实现（普通电源断言挡不住合盖睡眠）。**仅在接电源时生效**，拔掉电源会自动取消；接回电源后若开关仍开着会自动恢复。首次开启需输入一次管理员密码，安装一个 LaunchDaemon 辅助程序。
+- **合盖保持唤醒**（可选）：合盖且无外接屏时也不睡眠。普通电源断言挡不住合盖睡眠，因此由 DisplayKeep 自身以后台服务模式（`DisplayKeep --daemon`，LaunchDaemon，root）通过 IOKit 原生设置系统的 `SleepDisabled`，不调用 `pmset` 或任何外部命令。**仅在接电源时生效**，拔掉电源自动取消；接回电源后若开关仍开着会自动恢复。首次开启需输入一次管理员密码；菜单「卸载后台服务…」可移除并恢复正常睡眠。
 - 开机自动运行（`SMAppService`，可在系统设置 › 通用 › 登录项 中管理）
 - 内置 Sparkle 2 自动更新（EdDSA 签名校验，走 GitHub Releases）
 - 原生 arm64，无第三方运行时依赖
 
-### 合盖保持唤醒的安全机制
+### 合盖保持唤醒的实现与安全机制
 
-`disablesleep` 会跨重启残留，因此辅助程序会：
+- **同一个可执行文件**：没有单独的辅助程序。安装时把整个 `DisplayKeep.app` 复制到 `/Library/Application Support/DisplayKeep/DisplayKeep.app`（root:wheel，不可被普通用户写入），复制后用 `codesign -R` 校验与当前应用签名一致，再注册 `/Library/LaunchDaemons/com.displaykeep.app.daemon.plist` 运行 `DisplayKeep --daemon`。root 永远不会执行用户可写的文件。
+- **原生 IOKit**：`IOPMSetSystemPowerSetting("SleepDisabled", …)` 设置，`IOPMCopySystemPowerSettings` 回读校验（与 `pmset disablesleep` 是同一项设置）。
+- **IPC 鉴权**：本地 socket `/var/run/com.displaykeep.daemon.sock`，每个连接都校验对方 uid 必须是当前控制台用户（或 root），并用 audit token + `SecCodeCheckValidity` 校验对方进程满足后台服务自身的 designated requirement（`com.displaykeep.app` + 固定签名证书）。
+- **后台服务自己检查电源**：拒绝在电池供电时开启，并监听电源变化，拔电即恢复。
+- **恢复正常睡眠的时机**：关闭开关、暂停保持唤醒、退出 DisplayKeep、拔掉电源、约 45 秒收不到心跳（崩溃 / 强杀 / 注销）、后台服务启动（开机）、后台服务收到 SIGTERM（卸载 / 停止）。
+- **升级**：协议版本不匹配或签名不符时，下次开启会提示重新安装后台服务；否则旧副本继续工作。安装时会自动移除 1.0.5 的旧辅助程序 `com.displaykeep.app.helper`。
 
-1. **开机 / 辅助程序启动时**强制 `pmset -a disablesleep 0`
-2. **关闭开关、暂停保持唤醒、退出 DisplayKeep**时恢复为 0
-3. **心跳超时（约 45 秒无响应）**时自动恢复为 0（覆盖崩溃、强杀）
+查看当前状态（只读）：
 
-请勿在合盖装进包里且该功能开启时长时间离开（接电源时机会发热）。拔掉电源会自动取消。
+```bash
+pmset -g | grep -i SleepDisabled      # 无输出或 0 = 正常睡眠；1 = 合盖不睡
+sudo launchctl print system/com.displaykeep.app.daemon | head
+```
+
+请勿在功能开启时把接着电源的 Mac 合盖装进包里。
 
 ## 安装
 
@@ -44,7 +52,7 @@ DisplayKeep 只驻留在菜单栏（`LSUIElement`，无 Dock 图标），启动�
 只需要 Command Line Tools（无需 Xcode 工程）：
 
 ```bash
-./scripts/build_app.sh     # -> dist/DisplayKeep.app（含辅助程序）
+./scripts/build_app.sh     # -> dist/DisplayKeep.app
 ./scripts/create_dmg.sh    # -> dist/DisplayKeep.dmg
 ```
 
@@ -54,7 +62,7 @@ DisplayKeep 只驻留在菜单栏（`LSUIElement`，无 Dock 图标），启动�
 
 ```bash
 ./dist/DisplayKeep.app/Contents/MacOS/DisplayKeep --version
-./dist/DisplayKeep.app/Contents/MacOS/DisplayKeep --self-test   # 断言创建/暂停/恢复
+./dist/DisplayKeep.app/Contents/MacOS/DisplayKeep --self-test   # 断言创建/暂停/恢复 + IOKit 符号检查（只读）
 pmset -g assertions | grep -i displaykeep
 ```
 
@@ -90,8 +98,7 @@ https://github.com/zhangjiongai-debug/DisplayKeep/releases/latest/download/appca
 ## 目录
 
 ```
-Sources/App/            应用源码（AppKit + IOKit + ServiceManagement + Sparkle）
-Sources/Helper/         合盖防睡眠特权辅助程序（LaunchDaemon）
+Sources/App/            应用源码（菜单栏应用 + `--daemon` 后台服务模式）
 Resources/Info.plist    版本、更新源、公钥
 Resources/AppIcon.icns  由脚本生成的图标
 scripts/                构建、签名、DMG、发布、CI appcast

@@ -1,12 +1,11 @@
 import Foundation
 
-/// Hidden diagnostics entry point used by the build scripts to verify the
-/// power assertions without driving the UI:
+/// Hidden diagnostics entry point used by the build scripts:
 ///
 ///     DisplayKeep --self-test
 ///
-/// It starts, pauses, resumes and stops the assertions, printing each state so
-/// `pmset -g assertions` can be sampled in parallel.
+/// Starts, pauses, resumes and stops the assertions, then checks (read-only) that
+/// the IOKit SleepDisabled symbols resolve. It never changes power settings.
 enum SelfTest {
     static func run() {
         func log(_ message: String) {
@@ -31,6 +30,10 @@ enum SelfTest {
         controller.stop()
         log("STOP active=\(controller.isActive) assertions=\(controller.assertionCount)")
 
-        exit(started && resumed ? 0 : 1)
+        let symbols = SystemSleepSetting.symbolsAvailable
+        let current = SystemSleepSetting.isSleepDisabled()
+        log("IOPM symbols=\(symbols) SleepDisabled=\(current.map { $0 ? "1" : "0" } ?? "unknown") AC=\(PowerSource.isOnAC())")
+
+        exit(started && resumed && symbols ? 0 : 1)
     }
 }
