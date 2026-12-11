@@ -35,7 +35,9 @@ final class ClamshellKeepAwakeController {
         if !isDesired { return .off }
         if !keepAwakeActiveProvider() { return .suspendedKeepAwakePaused }
         if !PowerSource.isOnAC() { return .suspendedOnBattery }
-        return isEffectivelyEnabled ? .on : .serviceMissing
+        // Missing, not running, incompatible protocol, or rejected by the daemon.
+        if !DaemonClient.isUsable() { return .serviceMissing }
+        return .on
     }
 
     var menuState: NSControl.StateValue { isDesired ? .on : .off }
@@ -45,13 +47,29 @@ final class ClamshellKeepAwakeController {
         case .off, .on: return "合盖保持唤醒"
         case .suspendedOnBattery: return "合盖保持唤醒（已暂停：使用电池）"
         case .suspendedKeepAwakePaused: return "合盖保持唤醒（已暂停：保持唤醒已关）"
-        case .serviceMissing: return "合盖保持唤醒（需安装后台服务）"
+        case .serviceMissing:
+            return serviceInstalled
+                ? "合盖保持唤醒（点击重新安装后台服务）"
+                : "合盖保持唤醒（点击安装后台服务）"
         }
     }
 
     var serviceInstalled: Bool { DaemonClient.isInstalled || DaemonClient.legacyHelperInstalled }
 
-    func toggleDesired() {
+    /// Clicking the menu item.
+    ///
+    /// If the preference is already on but the background service is missing or
+    /// incompatible (and the feature is not merely paused by battery / paused
+    /// keep-awake), the click starts the install flow and keeps the preference on.
+    /// Otherwise it behaves as a plain toggle.
+    func menuItemClicked() {
+        if isDesired {
+            let paused = !keepAwakeActiveProvider() || !PowerSource.isOnAC()
+            if !paused && !DaemonClient.isUsable() {
+                reconcile(installIfNeeded: true)
+                return
+            }
+        }
         isDesired.toggle()
         reconcile(installIfNeeded: isDesired)
     }

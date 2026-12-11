@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        LegacyDefaultsCleanup.removeBalanceKeys()
         setUpStatusItem()
         _ = updater // Start Sparkle's automatic update checks.
         keepAwake.start()
@@ -150,7 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func toggleClamshell(_ sender: Any?) {
-        clamshell.toggleDesired()
+        clamshell.menuItemClicked()
         refreshUI()
     }
 
